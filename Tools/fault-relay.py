@@ -90,6 +90,19 @@ async def send(writer, message):
     await writer.drain()
 
 
+STORED = []
+
+
+def matches(event, filt):
+    if "ids" in filt and event.get("id") not in filt["ids"]:
+        return False
+    if "authors" in filt and event.get("pubkey") not in filt["authors"]:
+        return False
+    if "kinds" in filt and event.get("kind") not in filt["kinds"]:
+        return False
+    return True
+
+
 async def handle(reader, writer, args):
     peer = writer.get_extra_info("peername")
     try:
@@ -124,6 +137,7 @@ async def handle(reader, writer, args):
                 events += 1
                 log(f"EVENT {event_id[:12]} kind={event.get('kind')} (#{events})")
                 if args.mode == "accept":
+                    STORED.append(event)
                     await send(writer, ["OK", event_id, True, ""])
                 elif args.mode == "reject":
                     await send(writer, ["OK", event_id, False, "blocked: fault injection"])
@@ -133,8 +147,13 @@ async def handle(reader, writer, args):
                     return
 
             elif kind == "REQ":
-                log(f"REQ {message[1]}")
-                writer.write(frame(json.dumps(["EOSE", message[1]])))
+                subid = message[1]
+                filters = message[2:]
+                hits = [ev for ev in STORED if any(matches(ev, f) for f in filters)]
+                log(f"REQ {subid} -> {len(hits)} stored")
+                for ev in hits:
+                    writer.write(frame(json.dumps(["EVENT", subid, ev])))
+                writer.write(frame(json.dumps(["EOSE", subid])))
                 await writer.drain()
 
             elif kind == "CLOSE":
