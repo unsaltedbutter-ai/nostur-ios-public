@@ -84,6 +84,12 @@ def frame(text):
     return bytes([0x81, 127]) + size.to_bytes(8, "big") + data
 
 
+async def send(writer, message):
+    log("->", json.dumps(message)[:140])
+    writer.write(frame(json.dumps(message)))
+    await writer.drain()
+
+
 async def handle(reader, writer, args):
     peer = writer.get_extra_info("peername")
     try:
@@ -118,15 +124,13 @@ async def handle(reader, writer, args):
                 events += 1
                 log(f"EVENT {event_id[:12]} kind={event.get('kind')} (#{events})")
                 if args.mode == "accept":
-                    writer.write(frame(json.dumps(["OK", event_id, True, ""])))
+                    await send(writer, ["OK", event_id, True, ""])
                 elif args.mode == "reject":
-                    writer.write(frame(json.dumps(["OK", event_id, False, "blocked: fault injection"])))
+                    await send(writer, ["OK", event_id, False, "blocked: fault injection"])
                 elif args.mode == "drop-after" and events >= args.drop_after:
                     log(f"drop-after: closing after {events} EVENT(s)")
-                    await writer.drain()
                     writer.close()
                     return
-                await writer.drain()
 
             elif kind == "REQ":
                 log(f"REQ {message[1]}")
@@ -138,8 +142,7 @@ async def handle(reader, writer, args):
 
             elif kind == "AUTH":
                 event_id = message[1].get("id", "")
-                writer.write(frame(json.dumps(["OK", event_id, True, ""])))
-                await writer.drain()
+                await send(writer, ["OK", event_id, True, ""])
 
     except (asyncio.IncompleteReadError, ConnectionResetError):
         log("connection dropped")
