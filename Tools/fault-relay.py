@@ -17,6 +17,7 @@ Modes:
     reject           OK false for every EVENT
     silent           never answer an EVENT (exercises the 10s OK timeout)
     drop-after N     close the socket after N EVENTs (exercises queue preservation)
+    drop-once        close after the first EVENT, then accept everything
     drop-on-connect  close immediately after the handshake
 """
 
@@ -91,6 +92,7 @@ async def send(writer, message):
 
 
 STORED = []
+DROPPED_ONCE = False
 
 
 def matches(event, filt):
@@ -104,6 +106,7 @@ def matches(event, filt):
 
 
 async def handle(reader, writer, args):
+    global DROPPED_ONCE
     peer = writer.get_extra_info("peername")
     try:
         if not await handshake(reader, writer):
@@ -136,15 +139,22 @@ async def handle(reader, writer, args):
                 event_id = event.get("id", "")
                 events += 1
                 log(f"EVENT {event_id[:12]} kind={event.get('kind')} (#{events})")
-                if args.mode == "accept":
-                    STORED.append(event)
-                    await send(writer, ["OK", event_id, True, ""])
+                if args.mode == "silent":
+                    pass
                 elif args.mode == "reject":
                     await send(writer, ["OK", event_id, False, "blocked: fault injection"])
                 elif args.mode == "drop-after" and events >= args.drop_after:
                     log(f"drop-after: closing after {events} EVENT(s)")
                     writer.close()
                     return
+                elif args.mode == "drop-once" and not DROPPED_ONCE:
+                    DROPPED_ONCE = True
+                    log("drop-once: closing, next connection accepts")
+                    writer.close()
+                    return
+                else:
+                    STORED.append(event)
+                    await send(writer, ["OK", event_id, True, ""])
 
             elif kind == "REQ":
                 subid = message[1]
@@ -177,7 +187,7 @@ async def main():
     parser.add_argument(
         "--mode",
         default="accept",
-        choices=["accept", "reject", "silent", "drop-after", "drop-on-connect"],
+        choices=["accept", "reject", "silent", "drop-after", "drop-once", "drop-on-connect"],
     )
     parser.add_argument("--drop-after", type=int, default=1)
     parser.add_argument("--port", type=int, default=7777)
